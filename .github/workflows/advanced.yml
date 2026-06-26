@@ -1,4 +1,4 @@
-name: Advanced Orchestration
+name: CI Pipeline
 
 on:
   push:
@@ -7,90 +7,71 @@ on:
     branches: [main]
 
 jobs:
-  # ── JOB 1: BUILD ─────────────────────────────
-  build:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: true         # Don't cancel other jobs if one fails
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: [18, 20]
-        exclude:                # Skip this combo (optional)
-          - os: windows-latest
-            node: 18
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node ${{ matrix.node }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-          cache: 'npm'
-
-      - run: npm ci
-
-      - run: npm run build --if-present || echo "No build script"
-
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-${{ matrix.os }}-node${{ matrix.node }}
-          path: |
-            .
-            !node_modules
-          retention-days: 1
-
-    outputs:
-      build-status: ${{ job.status }}
-      matrix-key: ${{ matrix.os }}-node${{ matrix.node }}
-
-  # ── JOB 2: TEST ──────────────────────────────
+  # ============================================
+  # JOB 1: Test (runs first)
+  # ============================================
   test:
-    needs: build                # Waits for ALL build jobs to complete
     runs-on: ubuntu-latest
-    if: ${{ needs.build.result == 'success' || needs.build.result == 'skipped' }}
-
-    strategy:
-      matrix:
-        node: [18, 20]
-
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-          cache: 'npm'
-
-      - run: npm ci
-
-      - name: Download all build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          pattern: build-*-node${{ matrix.node }}
-          merge-multiple: false
-
-      - run: npm test
-
-  # ── JOB 3: DEPLOY ────────────────────────────
-  deploy:
-    needs: [build, test]
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-
-    environment:
-      name: production
-      url: https://example.com
-
-    steps:
-      - name: Fake deploy
+      
+      - name: Run tests
         run: |
-          echo "Deploying to production..."
-          echo "Build was ${{ needs.build.outputs.build-status }}"
-          echo "Triggered by ${{ github.actor }}"
+          echo "Running tests..."
+          # Your test commands here
 
-      - name: Notify (only on failure)
-        if: failure()
-        run: echo "DEPLOY FAILED - send alert"
+  # ============================================
+  # JOB 2: Build (runs in parallel with lint)
+  # Needs test to pass first
+  # ============================================
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Build application
+        run: |
+          echo "Building application..."
+          # Your build commands here
+
+  # ============================================
+  # JOB 3: Security Scan (runs after build)
+  # ============================================
+  security-scan:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Run security scan
+        run: |
+          echo "Scanning for vulnerabilities..."
+          # Your security scan commands here
+
+  # ============================================
+  # JOB 4: LINT (runs in parallel with build)
+  # ============================================
+  # KEY POINTS:
+  # 1. "needs: test" - same as build, so it runs in parallel with build
+  # 2. "continue-on-error: true" - at JOB level, so failure doesn't block
+  # 3. "if: github.event_name == 'pull_request'" - only on PRs
+  # ============================================
+  lint:
+    needs: test          # Same dependency as build → runs parallel with build
+    continue-on-error: true  # Job level: failure won't block other jobs
+    if: github.event_name == 'pull_request'  # Only runs on pull requests
+    runs-on: ubuntu-latest
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Run linter
+        run: |
+          echo "Running lint checks..."
+          # Your lint commands here (e.g., eslint, flake8, etc.)
+          
+      - name: Check code style
+        run: |
+          echo "Checking code style..."
+          # Additional style checks
