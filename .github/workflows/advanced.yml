@@ -1,0 +1,96 @@
+name: Advanced Orchestration
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ── JOB 1: BUILD ─────────────────────────────
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false          # Don't cancel other jobs if one fails
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [18, 20]
+        exclude:                # Skip this combo (optional)
+          - os: windows-latest
+            node: 18
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: 'npm'
+
+      - run: npm ci
+
+      - run: npm run build --if-present || echo "No build script"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.os }}-node${{ matrix.node }}
+          path: |
+            .
+            !node_modules
+          retention-days: 1
+
+    outputs:
+      build-status: ${{ job.status }}
+      matrix-key: ${{ matrix.os }}-node${{ matrix.node }}
+
+  # ── JOB 2: TEST ──────────────────────────────
+  test:
+    needs: build                # Waits for ALL build jobs to complete
+    runs-on: ubuntu-latest
+    if: ${{ needs.build.result == 'success' || needs.build.result == 'skipped' }}
+
+    strategy:
+      matrix:
+        node: [18, 20]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: build-*-node${{ matrix.node }}
+          merge-multiple: false
+
+      - run: npm test
+
+  # ── JOB 3: DEPLOY ────────────────────────────
+  deploy:
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    environment:
+      name: production
+      url: https://example.com
+
+    steps:
+      - name: Fake deploy
+        run: |
+          echo "Deploying to production..."
+          echo "Build was ${{ needs.build.outputs.build-status }}"
+          echo "Triggered by ${{ github.actor }}"
+
+      - name: Notify (only on failure)
+        if: failure()
+        run: echo "DEPLOY FAILED - send alert"
